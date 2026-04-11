@@ -684,7 +684,7 @@
           <label for="projectSelect">Select Project</label>
           <div class="dropdown-shell">
             <select id="projectSelect" aria-label="Select Project">
-              <option>595 Concord Kitchen Reno</option>
+              <option>Concord Kitchen Reno</option>
               <option>Basement Reno</option>
               <option>Bathroom Job</option>
               <option>New Shed</option>
@@ -877,7 +877,7 @@
       <div class="document-modal-value" id="modalVendor">—</div>
     </div>
     <div class="document-modal-field">
-      <div class="document-modal-label">Amount</div>
+      <div class="document-modal-label">Total Amount</div>
       <div class="document-modal-value" id="modalAmount">—</div>
     </div>
     <div class="document-modal-field">
@@ -893,9 +893,19 @@
       <div class="document-modal-value" id="modalDate">—</div>
     </div>
     <div class="document-modal-field">
-      <div class="document-modal-label">Project</div>
-      <div class="document-modal-value" id="modalProject">—</div>
-    </div>
+  <div class="document-modal-label">Project</div>
+  <div class="document-modal-value" id="modalProject">—</div>
+</div>
+
+<div class="document-modal-field">
+  <div class="document-modal-label">Pre-Tax Amount</div>
+  <div class="document-modal-value" id="modalPreTax">—</div>
+</div>
+
+<div class="document-modal-field">
+  <div class="document-modal-label">Tax Amount</div>
+  <div class="document-modal-value" id="modalTax">—</div>
+</div>
   </div>
 
   <div class="document-modal-preview">
@@ -917,7 +927,7 @@
     const AUTO_REFRESH_MS = 20000; // 20 seconds
 
 async function fetchSheetData() {
-  const response = await fetch(SHEET_URL);
+  const response = await fetch(`${SHEET_URL}&t=${Date.now()}`);
   const text = await response.text();
 
   const lines = text.trim().split(/\r?\n/);
@@ -967,10 +977,12 @@ async function fetchSheetData() {
   id: (obj["ID"] || "").trim(),
   project: (obj["Project"] || "").trim(),
   vendor: (obj["Vendor"] || "").trim(),
-  amount: parseFloat((obj["Amount"] || "0").replace(/[^0-9.-]+/g, "")) || 0,
+  amount: parseFloat((obj["Total Amount"] || "0").replace(/[^0-9.-]+/g, "")) || 0,
+  preTaxAmount: parseFloat((obj["Pre-Tax Amount"] || "0").replace(/[^0-9.-]+/g, "")) || 0,
+  taxAmount: parseFloat((obj["Tax Amount"] || "0").replace(/[^0-9.-]+/g, "")) || 0,
   docType: (obj["Document Type"] || "").trim(),
   status: (obj["Payment Status"] || "").trim(),
-  date: (obj["Date"] || "").trim(),
+  date: (obj["Timestamp"] || "").trim(),
   link: (obj["File URL"] || "#").trim()
 };
     });
@@ -1028,6 +1040,8 @@ const metaRefresh = document.getElementById("metaRefresh");
     const modalStatus = document.getElementById("modalStatus");
     const modalDate = document.getElementById("modalDate");
     const modalProject = document.getElementById("modalProject");
+    const modalPreTax = document.getElementById("modalPreTax");
+const modalTax = document.getElementById("modalTax");
     const documentPreviewBox = document.getElementById("documentPreviewBox");
     const markPaidButton = document.getElementById("markPaidButton");
 const markPaidStatus = document.getElementById("markPaidStatus");
@@ -1130,29 +1144,77 @@ function renderDocumentPreview(link) {
     }
 
     function formatDisplayDate(dateString) {
-      const date = new Date(dateString + "T12:00:00");
-      return new Intl.DateTimeFormat("en-CA", {
-        month: "short",
-        day: "numeric",
-        year: "numeric"
-      }).format(date);
-    }
+  const raw = (dateString || "").trim();
+  if (!raw) return "—";
 
-    function formatStackedDate(dateString) {
-      const date = new Date(dateString + "T12:00:00");
-      const monthDay = new Intl.DateTimeFormat("en-CA", {
-        month: "short",
-        day: "numeric"
-      }).format(date);
-      const year = new Intl.DateTimeFormat("en-CA", {
-        year: "numeric"
-      }).format(date);
-      return { monthDay, year };
-    }
+  const fullMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (fullMatch) {
+    const hour = String(fullMatch[4]).padStart(2, "0");
+    const minute = fullMatch[5];
+    return `${hour}:${minute}`;
+  }
+
+  const timeOnlyMatch = raw.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (timeOnlyMatch) {
+    const hour = String(timeOnlyMatch[1]).padStart(2, "0");
+    const minute = timeOnlyMatch[2];
+    return `${hour}:${minute}`;
+  }
+
+  return raw;
+}
+
+ function formatStackedDate(dateString) {
+  const raw = (dateString || "").trim();
+  if (!raw) return { monthDay: "—", year: "" };
+
+  const dateOnly = raw.split(" ")[0];
+  const parts = dateOnly.split("-");
+
+  if (parts.length !== 3) {
+    return { monthDay: raw, year: "" };
+  }
+
+  const year = Number(parts[0]);
+  const month = Number(parts[1]);
+  const day = Number(parts[2]);
+
+  if (!year || !month || !day) {
+    return { monthDay: raw, year: "" };
+  }
+
+  const date = new Date(year, month - 1, day);
+
+  return {
+    monthDay: new Intl.DateTimeFormat("en-CA", {
+      month: "short",
+      day: "numeric"
+    }).format(date),
+    year: ""
+  };
+}
 
     function sortRecords(records) {
-      return [...records].sort((a, b) => new Date(b.date) - new Date(a.date));
-    }
+  return [...records].sort((a, b) => {
+    const parseTimestamp = (value) => {
+      const raw = (value || "").trim();
+      const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+      if (!match) return 0;
+
+      const [, year, month, day, hour, minute, second] = match;
+      return new Date(
+        Number(year),
+        Number(month) - 1,
+        Number(day),
+        Number(hour),
+        Number(minute),
+        Number(second || 0)
+      ).getTime();
+    };
+
+    return parseTimestamp(b.date) - parseTimestamp(a.date);
+  });
+}
 
     function filterRecords(records) {
   return records;
@@ -1167,6 +1229,15 @@ function renderDocumentPreview(link) {
   modalStatus.textContent = payload.status || "—";
   modalDate.textContent = payload.date || "—";
   modalProject.textContent = payload.project || "—";
+  modalPreTax.textContent =
+  payload.preTaxAmount !== undefined && payload.preTaxAmount !== null
+    ? formatCurrency(payload.preTaxAmount)
+    : "—";
+
+modalTax.textContent =
+  payload.taxAmount !== undefined && payload.taxAmount !== null
+    ? formatCurrency(payload.taxAmount)
+    : "—";
   renderDocumentPreview(payload.link);
 
   markPaidStatus.textContent = "";
@@ -1218,18 +1289,21 @@ function renderDocumentPreview(link) {
             <span class="date-top">${stackedDate.monthDay}</span>
             <span class="date-year">${stackedDate.year}</span>
           </td>
-          <td>
-            <a
+<td>
+  <a
   class="view-action"
   href="#"
-              data-view-document="true"
-              data-vendor="${item.vendor}"
-              data-amount="${item.amount}"
-              data-doc-type="${item.docType}"
-              data-status="${item.status}"
-              data-date="${item.date}"
-              data-link="${item.link}"
-              data-id="${item.id}"
+  data-view-document="true"
+  data-vendor="${item.vendor}"
+  data-amount="${item.amount}"
+  data-pre-tax-amount="${item.preTaxAmount}"
+  data-tax-amount="${item.taxAmount}"
+  data-doc-type="${item.docType}"
+  data-status="${item.status}"
+  data-date="${item.date}"
+  data-link="${item.link}"
+  data-id="${item.id}"
+>
 
             >
               <span>View</span>
@@ -1267,18 +1341,22 @@ function renderDocumentPreview(link) {
             <span class="doc-badge ${docClass}">${item.docType}</span>
             <span class="status-badge ${statusClass}">${item.status}</span>
           </div>
-          <div class="transaction-footer">
-            <span class="transaction-date">Document action</span>
-            <a
+      <div class="transaction-footer">
+  <span class="transaction-date">Document action</span>
+  <a
   class="view-action"
   href="#"
-              data-view-document="true"
-              data-vendor="${item.vendor}"
-              data-amount="${item.amount}"
-              data-doc-type="${item.docType}"
-              data-status="${item.status}"
-              data-date="${item.date}"
-              data-link="${item.link}"
+  data-view-document="true"
+  data-vendor="${item.vendor}"
+  data-amount="${item.amount}"
+  data-pre-tax-amount="${item.preTaxAmount}"
+  data-tax-amount="${item.taxAmount}"
+  data-doc-type="${item.docType}"
+  data-status="${item.status}"
+  data-date="${item.date}"
+  data-link="${item.link}"
+  data-id="${item.id}"
+>
 
             >
               <span>View</span>
@@ -1325,11 +1403,15 @@ function renderDocumentPreview(link) {
       const projectName = projectSelect.value;
 
       const records = allRecords.filter(
-        r => (r.project || "").trim().toLowerCase() === projectName.trim().toLowerCase()
-      );
+  r => (r.project || "").trim().toLowerCase() === projectName.trim().toLowerCase()
+);
 
-      const paidRecords = records.filter(item => item.status === "Paid");
-      const unpaidRecords = records.filter(item => item.status === "Unpaid");
+      const paidRecords = records.filter(
+  item => (item.status || "").trim().toLowerCase() === "paid"
+);
+const unpaidRecords = records.filter(
+  item => (item.status || "").trim().toLowerCase() === "unpaid"
+);
 
       const paidTotal = paidRecords.reduce((sum, item) => sum + item.amount, 0);
       const unpaidTotal = unpaidRecords.reduce((sum, item) => sum + item.amount, 0);
@@ -1368,13 +1450,25 @@ function renderDocumentPreview(link) {
         ? `Last activity: ${formatDisplayDate(mostRecentDate)}`
         : "Last activity: —";
 
-      openInvoices.textContent = unpaidRecords.length;
-      receiptsLogged.textContent = paidRecords.length;
+      const unpaidInvoiceRecords = records.filter(
+  item =>
+    (item.status || "").trim().toLowerCase() === "unpaid" &&
+    (item.docType || "").trim().toLowerCase() === "invoice"
+);
+
+openInvoices.textContent = unpaidInvoiceRecords.length;
+      const paidReceiptRecords = records.filter(
+  item =>
+    (item.status || "").trim().toLowerCase() === "paid" &&
+    (item.docType || "").trim().toLowerCase() === "receipt"
+);
+
+receiptsLogged.textContent = paidReceiptRecords.length;
       largestVendor.textContent = largestExpense ? largestExpense.vendor : "—";
       largestVendorAmount.textContent = largestExpense ? formatCurrency(largestExpense.amount) : "No expense data";
 
       contextDocuments.textContent = `${records.length} documents`;
-      contextInvoices.textContent = `${unpaidRecords.length} invoice${unpaidRecords.length === 1 ? "" : "s"} open`;
+      contextInvoices.textContent = `${unpaidInvoiceRecords.length} invoice${unpaidInvoiceRecords.length === 1 ? "" : "s"} open`;
       contextUpdated.textContent = mostRecentDate
   ? `Updated ${formatDisplayDate(mostRecentDate)}`
   : "Updated —";
@@ -1398,6 +1492,8 @@ function renderDocumentPreview(link) {
     event.preventDefault();
 
     openDocumentModal({
+      preTaxAmount: Number(trigger.dataset.preTaxAmount || 0),
+taxAmount: Number(trigger.dataset.taxAmount || 0),
       id: trigger.dataset.id,
       vendor: trigger.dataset.vendor,
       amount: formatCurrency(Number(trigger.dataset.amount || 0)),
@@ -1448,7 +1544,6 @@ markPaidButton.disabled = true;
 
 await refreshDataSilently();
 
-    await refreshDataSilently();
   } catch (error) {
     console.error(error);
     markPaidStatus.textContent = "Update failed";
